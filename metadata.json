@@ -1,0 +1,9 @@
+{
+  "uuid": "persian-calendar-card@mahyardyn",
+  "name": "Persian Calendar Card",
+  "description": "Shows a Jalali (Shamsi) calendar beside the Gregorian calendar in the clock popup, with Iranian holidays and occasions cached locally for offline use.",
+  "license": "MIT",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/mahyardyn/gnome-persian-calendar-card",
+  "version-name": "1.0.0"
+}
