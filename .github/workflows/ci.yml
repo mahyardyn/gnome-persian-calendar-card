@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-pack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Run unit and manifest tests
+        run: node --test tests/*.test.mjs
+
+      - name: Install gnome-shell for gnome-extensions CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gnome-shell
+
+      - name: Build and verify extension bundle
+        run: ./build.sh
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: persian-calendar-card-bundle
+          path: dist/persian-calendar-card@mahyardyn.shell-extension.zip
