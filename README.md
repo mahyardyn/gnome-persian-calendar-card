@@ -1,4 +1,3 @@
-
 <div align="center">
 
 # Persian Calendar Card
@@ -6,7 +5,7 @@
 **A Jalali (Shamsi) calendar card beside the Gregorian calendar in the GNOME Shell clock popup, with Iranian holidays and offline-first occasions.**
 
 [![GNOME Shell 45-51](https://badgen.net/badge/GNOME%20Shell/45%E2%80%9351/blue)](metadata.json)
-[![Version 1.0.0](https://badgen.net/badge/Version/1.0.0/purple)](metadata.json)
+[![Version 1.1.0](https://badgen.net/badge/Version/1.1.0/purple)](metadata.json)
 [![Runtime GJS ESM](https://badgen.net/badge/Runtime/GJS%20ESM/orange)](extension.js)
 [![Offline Seed 1404-1410](https://badgen.net/badge/Offline%20Seed/1404%E2%80%931410/cyan)](events-data.json)
 [![Display X11 & Wayland](https://badgen.net/badge/Display/X11%20%7C%20Wayland/grey)](README.md)
@@ -91,4 +90,18 @@ node --test tests/*.test.mjs   # Run unit and manifest tests (Node.js 20+)
 
 ## License
 
-[MIT](LICENSE) © 2026 Mahyar (mahyardyn)
+[MIT](LICENSE) © 2026 Mahyar Dayani (mahyardyn)
+
+---
+
+## Changelog
+
+### v1.1.0
+
+- **Async I/O & E.G.O. Compliance:** Replace synchronous `GLib.file_get_contents` / `GLib.file_set_contents` with async `Gio.File` operations (`load_contents_async` / `replace_contents_bytes_async`) and switch theme/color-scheme detection to `St.Settings.get()` and `St.ThemeContext` (removing unbacked `Gio.Settings` lookups).
+- **Lifecycle & Signals:** Clean up scrollbar adjustment signals, release transient `Clutter.GridLayout` and selected-button references, and ensure all resources are released cleanly on `disable()`.
+- **Scrollbar Layout Fix:** Defer external `St.ScrollBar` visibility updates via `GLib.idle_add` with a `page_size > 0` guard to prevent mid-allocation stage-view and `NaN` width warnings.
+
+### v1.0.0
+
+- Initial release of Persian Calendar Card (`persian-calendar-card@mahyardyn`) for GNOME Shell 45–51 with two-way Gregorian/Jalali selection sync, offline-first Iranian holidays and occasions (`1404–1410` seed + manual `pnldev.com` refresh), and theme-native RTL styling.
