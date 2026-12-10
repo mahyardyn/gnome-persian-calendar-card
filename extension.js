@@ -65,37 +65,50 @@ class EventsStore {
         this._fetched = {}; // '<jy>-<jm>' -> unix ts
         this._pending = new Set();
         this._session = null;
-        this._cancellable = null;
+        this._cancellable = new Gio.Cancellable();
         this._onUpdated = null;
         // Load bundled read-only seed first, then overlay user cache if present.
-        this._load(seedPath, false);
-        this._load(cachePath, true);
+        this._loadFileAsync(seedPath, false, () => {
+            this._loadFileAsync(cachePath, true, () => {
+                this._onUpdated?.();
+            });
+        });
     }
 
-    _load(path, override) {
-        try {
-            const [ok, bytes] = GLib.file_get_contents(path);
-            if (!ok)
+    _loadFileAsync(path, override, onDone) {
+        const file = Gio.File.new_for_path(path);
+        file.load_contents_async(this._cancellable, (src, res) => {
+            if (this._cancellable?.is_cancelled())
                 return;
-            const j = JSON.parse(new TextDecoder().decode(bytes));
-            if (!j || typeof j !== 'object')
-                return;
-            const years = j.years ?? j;
-            if (!years || typeof years !== 'object')
-                return;
-            for (const [jy, days] of Object.entries(years)) {
-                if (!/^\d{1,4}$/.test(jy) || !days || typeof days !== 'object')
-                    continue;
-                if (!override && this._years[jy])
-                    continue;
-                this._years[jy] = days;
+            try {
+                const [ok, bytes] = src.load_contents_finish(res);
+                if (ok)
+                    this._applyJsonBytes(bytes, override);
+            } catch (e) {
+                // missing or corrupt file — seedless is fine
+            } finally {
+                onDone?.();
             }
-            for (const [key, ts] of Object.entries(j.fetched ?? {})) {
-                if (typeof ts === 'number' && Number.isFinite(ts))
-                    this._fetched[key] = ts;
-            }
-        } catch (e) {
-            // missing or corrupt file — seedless is fine
+        });
+    }
+
+    _applyJsonBytes(bytes, override) {
+        const j = JSON.parse(new TextDecoder().decode(bytes));
+        if (!j || typeof j !== 'object')
+            return;
+        const years = j.years ?? j;
+        if (!years || typeof years !== 'object')
+            return;
+        for (const [jy, days] of Object.entries(years)) {
+            if (!/^\d{1,4}$/.test(jy) || !days || typeof days !== 'object')
+                continue;
+            if (!override && this._years[jy])
+                continue;
+            this._years[jy] = days;
+        }
+        for (const [key, ts] of Object.entries(j.fetched ?? {})) {
+            if (typeof ts === 'number' && Number.isFinite(ts))
+                this._fetched[key] = ts;
         }
     }
 
@@ -107,7 +120,22 @@ class EventsStore {
                 fetched: this._fetched,
                 years: this._years,
             };
-            GLib.file_set_contents(this._cachePath, JSON.stringify(bundle));
+            const bytes = new GLib.Bytes(
+                new TextEncoder().encode(JSON.stringify(bundle)));
+            const file = Gio.File.new_for_path(this._cachePath);
+            file.replace_contents_bytes_async(
+                bytes,
+                null,
+                false,
+                Gio.FileCreateFlags.REPLACE_DESTINATION,
+                this._cancellable,
+                (src, res) => {
+                    try {
+                        src.replace_contents_finish(res);
+                    } catch (e) {
+                        // cache is best-effort
+                    }
+                });
         } catch (e) {
             // cache is best-effort
         }
@@ -225,7 +253,7 @@ const JalaliCalendarCard = GObject.registerClass({
         'selected-date-changed': { param_types: [GLib.DateTime.$gtype] },
     },
 }, class PersianCalendarCard extends St.BoxLayout {
-    _init(store, themeSurface) {
+    _init(store, themeSurface, scheduleIdle) {
         super._init({
             style_class: 'datemenu-calendar-column',
             ...VERTICAL_BOX_PROP,
@@ -237,8 +265,9 @@ const JalaliCalendarCard = GObject.registerClass({
         this._store = store;
         this._eventSource = null;
         this._themeSurface = themeSurface; // actor whose theme node we sample
-        this._ifaceSettings = null;
-        this._userThemeSettings = null;
+        this._scheduleIdle = scheduleIdle;
+        this._adj = null;
+        this._adjSignals = null;
         this._selectedDate = new Date();
         this._today = new Date();
 
@@ -246,15 +275,24 @@ const JalaliCalendarCard = GObject.registerClass({
         this._rebuild();
         this._updateHeader();
 
-        this.connect('destroy', () => {
-            this._store = null;
-            this._themeSurface = null;
-            this._ifaceSettings = null;
-            this._userThemeSettings = null;
-            this._selectedButton = null;
-            this._refreshBtn = null;
-            this._occScrollBar = null;
-        });
+        this.connect('destroy', () => this._cleanup());
+    }
+
+    _cleanup() {
+        if (this._adj && this._adjSignals) {
+            for (const id of this._adjSignals)
+                this._adj.disconnect(id);
+        }
+        this._adjSignals = null;
+        this._adj = null;
+        this._scheduleIdle = null;
+        this._store = null;
+        this._themeSurface = null;
+        this._refreshBtn = null;
+        this._occScrollBar = null;
+        this._occCard = null;
+        this._occScroll = null;
+        this._grid = null;
     }
 
     _isDarkSurface() {
@@ -267,31 +305,16 @@ const JalaliCalendarCard = GObject.registerClass({
                 return lum < 0.5;
             }
         } catch (e) {
-            // fall through to cached settings
+            // fall through to St.Settings
         }
         try {
-            if (!this._ifaceSettings) {
-                this._ifaceSettings = new Gio.Settings({
-                    schema_id: 'org.gnome.desktop.interface',
-                });
-            }
-            if (this._ifaceSettings.get_string('color-scheme') === 'prefer-dark')
+            const stSettings = St.Settings.get();
+            if (stSettings.color_scheme === St.SystemColorScheme.PREFER_DARK)
                 return true;
-            if (this._ifaceSettings.get_string('gtk-theme').includes('Dark'))
+            if (stSettings.gtk_theme?.includes('Dark'))
                 return true;
         } catch (e) {
             // no settings — assume light
-        }
-        try {
-            if (this._userThemeSettings === null) {
-                this._userThemeSettings = new Gio.Settings({
-                    schema_id: 'org.gnome.shell.extensions.user-theme',
-                });
-            }
-            if (this._userThemeSettings?.get_string('name').includes('Dark'))
-                return true;
-        } catch (e) {
-            this._userThemeSettings = undefined; // schema missing; skip future lookups
         }
         return false;
     }
@@ -396,12 +419,12 @@ const JalaliCalendarCard = GObject.registerClass({
         this._fwdBtn.connect('clicked', () => this._shiftMonth(1));
 
         // Grid: weekday headings at row 0, weeks at rows 1..6.
-        this._gridLayout = new Clutter.GridLayout({
+        const gridLayout = new Clutter.GridLayout({
             column_homogeneous: true,
             row_homogeneous: false,
         });
         this._grid = new St.Widget({
-            layout_manager: this._gridLayout,
+            layout_manager: gridLayout,
             text_direction: Clutter.TextDirection.LTR,
         });
         this._calBox.add_child(this._grid);
@@ -511,15 +534,24 @@ const JalaliCalendarCard = GObject.registerClass({
             visible: false,
         });
         if (adj) {
-            const syncBar = () => {
-                if (this._occScrollBar)
-                    this._occScrollBar.visible = adj.upper > adj.page_size + 1;
+            const scheduleSyncBar = () => {
+                this._scheduleIdle?.(() => {
+                    if (!this._occScrollBar || !this._adj)
+                        return;
+                    const shouldShow = this._adj.page_size > 0 &&
+                        this._adj.upper > this._adj.page_size + 1;
+                    if (this._occScrollBar.visible !== shouldShow)
+                        this._occScrollBar.visible = shouldShow;
+                });
             };
-            adj.connect('notify::upper', syncBar);
-            adj.connect('notify::page-size', syncBar);
-            // Force a clean card redraw on scroll to prevent Clutter/Mutter
-            // subpixel glyph ghosting on the right edge.
-            adj.connect('notify::value', () => this._occCard?.queue_redraw());
+            this._adj = adj;
+            this._adjSignals = [
+                adj.connect('notify::upper', scheduleSyncBar),
+                adj.connect('notify::page-size', scheduleSyncBar),
+                // Force a clean card redraw on scroll to prevent Clutter/Mutter
+                // subpixel glyph ghosting on the right edge.
+                adj.connect('notify::value', () => this._occCard?.queue_redraw()),
+            ];
         }
         const occRow = new St.BoxLayout({
             text_direction: Clutter.TextDirection.LTR,
@@ -603,6 +635,7 @@ const JalaliCalendarCard = GObject.registerClass({
 
     _rebuild() {
         this._grid.destroy_all_children();
+        const layout = this._grid.layout_manager;
 
         // weekday headings (row 0)
         COL_LETTERS.forEach((letter, col) => {
@@ -611,14 +644,14 @@ const JalaliCalendarCard = GObject.registerClass({
                 style_class: 'calendar-day-heading',
                 x_align: Clutter.ActorAlign.CENTER,
             });
-            this._gridLayout.attach(l, col, 0, 1, 1);
+            layout.attach(l, col, 0, 1, 1);
         });
 
         const { cells } = J.monthGrid(this._viewJy, this._viewJm);
         const todayJ = J.toJalaali(this._today);
         const selJ = J.toJalaali(this._selectedDate);
         const red = HOLIDAY_RED[this._isDarkSurface() ? 'dark' : 'light'];
-        this._selectedButton = null;
+        let selectedButton = null;
 
         for (const cellInfo of cells) {
             const isToday = cellInfo.jy === todayJ.jy &&
@@ -653,13 +686,13 @@ const JalaliCalendarCard = GObject.registerClass({
                 btn.set_style(`color: ${red}; font-weight: bold;`);
             if (isSelected) {
                 btn.add_style_pseudo_class('selected');
-                this._selectedButton = btn;
+                selectedButton = btn;
             }
             btn.connect('clicked', () => {
                 this._shouldGrabFocus = true;
                 this.setDate(dateFromJdn(cellInfo.jdn));
             });
-            this._gridLayout.attach(btn, cellInfo.col, cellInfo.row + 1, 1, 1);
+            layout.attach(btn, cellInfo.col, cellInfo.row + 1, 1, 1);
         }
 
         this._navTitle.text =
@@ -670,9 +703,9 @@ const JalaliCalendarCard = GObject.registerClass({
 
         // Mirror GNOME's click behavior: the day that was just selected
         // receives keyboard focus, which the theme renders as its ring.
-        if (this._shouldGrabFocus && this._selectedButton) {
+        if (this._shouldGrabFocus && selectedButton) {
             this._shouldGrabFocus = false;
-            this._selectedButton.grab_key_focus();
+            selectedButton.grab_key_focus();
         }
     }
 
@@ -787,8 +820,20 @@ export default class PersianCalendarCardExtension extends Extension {
         this._store = new EventsStore(seed, cache);
 
         this._cal = new JalaliCalendarCard(
-            this._store, this._dm.menu.box ?? this._dm.menu.actor);
+            this._store,
+            this._dm.menu.box ?? this._dm.menu.actor,
+            fn => this._scheduleSyncBar(fn));
         this._hbox.add_child(this._cal); // own column, right of the Gregorian
+    }
+
+    _scheduleSyncBar(fn) {
+        if (this._syncBarIdleId)
+            return;
+        this._syncBarIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._syncBarIdleId = 0;
+            fn();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _connectPlumbing() {
@@ -844,33 +889,15 @@ export default class PersianCalendarCardExtension extends Extension {
             });
 
         // Theme switches: rebuild so the holiday red follows the surface.
-        this._themeSignals = [];
-        this._themeSettings = new Gio.Settings({
-            schema_id: 'org.gnome.desktop.interface',
-        });
-        this._themeSignals.push([
-            this._themeSettings,
-            this._themeSettings.connect('changed::color-scheme',
-                () => this._cal?._rebuild()),
-        ]);
-        this._themeSignals.push([
-            this._themeSettings,
-            this._themeSettings.connect('changed::gtk-theme',
-                () => this._cal?._rebuild()),
-        ]);
-        try {
-            this._userThemeSettings = new Gio.Settings({
-                schema_id: 'org.gnome.shell.extensions.user-theme',
-            });
-            this._themeSignals.push([
-                this._userThemeSettings,
-                this._userThemeSettings.connect('changed::name',
-                    () => this._cal?._rebuild()),
-            ]);
-        } catch (e) {
-            // user-theme extension not installed
-            this._userThemeSettings = null;
-        }
+        this._themeContext = St.ThemeContext.get_for_stage(global.stage);
+        this._themeContextId = this._themeContext.connect('changed',
+            () => this._cal?._rebuild());
+
+        this._stSettings = St.Settings.get();
+        this._colorSchemeId = this._stSettings.connect('notify::color-scheme',
+            () => this._cal?._rebuild());
+        this._gtkThemeId = this._stSettings.connect('notify::gtk-theme',
+            () => this._cal?._rebuild());
 
         this._store._onUpdated = () => {
             if (this._cal)
@@ -883,13 +910,20 @@ export default class PersianCalendarCardExtension extends Extension {
             GLib.source_remove(this._clockId);
             this._clockId = null;
         }
-        if (this._themeSignals) {
-            for (const [settings, id] of this._themeSignals)
-                settings.disconnect(id);
-            this._themeSignals = null;
+        if (this._themeContext && this._themeContextId)
+            this._themeContext.disconnect(this._themeContextId);
+        this._themeContextId = null;
+        this._themeContext = null;
+
+        if (this._stSettings) {
+            if (this._colorSchemeId)
+                this._stSettings.disconnect(this._colorSchemeId);
+            if (this._gtkThemeId)
+                this._stSettings.disconnect(this._gtkThemeId);
         }
-        this._themeSettings = null;
-        this._userThemeSettings = null;
+        this._colorSchemeId = null;
+        this._gtkThemeId = null;
+        this._stSettings = null;
 
         const dm = this._dm;
         if (dm) {
@@ -904,7 +938,12 @@ export default class PersianCalendarCardExtension extends Extension {
         this._selId = null;
         this._origSelId = null;
 
+        if (this._syncBarIdleId) {
+            GLib.Source.remove(this._syncBarIdleId);
+            this._syncBarIdleId = 0;
+        }
         if (this._hbox && this._cal) {
+            this._cal._cleanup();
             this._hbox.remove_child(this._cal);
             this._cal.destroy();
         }
