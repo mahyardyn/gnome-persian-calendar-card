@@ -40,7 +40,7 @@ Works on any Linux distribution running **GNOME Shell 45â€“51** (Wayland on 45â€
 
 ### Option 1: From Release Bundle (Recommended)
 
-1. Download `persian-calendar-card@mahyardyn.shell-extension.zip` from [GitHub Releases](https://github.com/mahyardyn/gnome-persian-calendar-card/releases).
+1. Download [`persian-calendar-card@mahyardyn.shell-extension.zip`](https://github.com/mahyardyn/gnome-persian-calendar-card/releases/latest/download/persian-calendar-card@mahyardyn.shell-extension.zip) from the latest GitHub Release.
 
 2. Open Terminal in the folder where you saved the file (for example `~/Downloads`) and run:
 
