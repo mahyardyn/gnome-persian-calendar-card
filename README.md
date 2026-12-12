@@ -38,7 +38,11 @@ Works on any Linux distribution running **GNOME Shell 45â€“51** (Wayland on 45â€
 
 ## Install
 
-### Option 1: From Release Bundle (Recommended)
+### Option 1: From GNOME Extensions (Recommended)
+
+[<img width="200" alt="Get it on GNOME Extensions" src="https://github.com/andyholmes/gnome-shell-extensions-badge/raw/master/get-it-on-ego.png">](https://extensions.gnome.org/extension/12227/persian-calendar-card/)
+
+### Option 2: From Release Bundle
 
 1. Download [`persian-calendar-card@mahyardyn.shell-extension.zip`](https://github.com/mahyardyn/gnome-persian-calendar-card/releases/latest/download/persian-calendar-card@mahyardyn.shell-extension.zip) from the latest GitHub Release.
 
@@ -60,7 +64,7 @@ Works on any Linux distribution running **GNOME Shell 45â€“51** (Wayland on 45â€
 
 5. Click the clock on your panel to open the calendar popup.
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 Requires `gnome-extensions` CLI and `python3`:
 
