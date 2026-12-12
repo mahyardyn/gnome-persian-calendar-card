@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as J from '../jalaali.js';
+import * as J from '../src/jalaali.js';
 
 test('known Gregorian <-> Jalali conversions', () => {
     assert.deepEqual(J.d2j(J.g2d(2026, 3, 21)), { jy: 1405, jm: 1, jd: 1 });

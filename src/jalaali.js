@@ -124,7 +124,7 @@ export function jalaaliMonthLength(jy, jm) {
   return isLeapJalaaliYear(jy) ? 30 : 29;
 }
 
-// ---- JS Date <-> Jalali (local-time day parts) ----
+// Local-time Date <-> Jalali conversions
 export function toJalaali(date) {
   const jdn = g2d(date.getFullYear(), date.getMonth() + 1, date.getDate());
   return d2j(jdn);
@@ -134,7 +134,7 @@ export function toGregorian(jy, jm, jd) {
   return d2g(j2d(jy, jm, jd));
 }
 
-// ---- month grid (Persian week: Saturday is the first day, rightmost column) ----
+// Persian week: Saturday is the first day (rightmost column).
 
 // Day of week for a JDN, JavaScript `getDay()` semantics (0 = Sunday … 6 = Saturday).
 // Reference epoch: JDN 2451545 = 2000-01-01, a Saturday. s = (jdn - epoch) mod 7
